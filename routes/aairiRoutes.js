@@ -99,7 +99,7 @@ const applicationSchema = z.object({
     annualRevenueBand: z.string().trim().min(2).max(80),
     scalabilitySummary: z.string().trim().min(10).max(2000),
     marketPotentialSummary: z.string().trim().min(10).max(2000),
-    capitalNeededUsd: z.number().nonnegative(),
+    capitalNeededUsd: z.number().nonnegative().optional().default(0),
     readinessNeeds: z.array(z.string()).optional(),
   }),
   socialAndEnvironmentalImpact: z.object({
