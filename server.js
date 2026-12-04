@@ -9,6 +9,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { flutterwaveWebhook } = require('./controllers/webhookController');
 const apiRoutes = require('./routes');
 const { startScheduledPublisher, stopScheduledPublisher } = require('./jobs/publishScheduledContent');
+const { runMigrations } = require('./database/migrate');
 
 env.validateAuthEnv();
 
@@ -50,6 +51,11 @@ async function shutdown(signal) {
 
 async function startServer() {
   try {
+    const autoMigrate = String(process.env.RUN_MIGRATIONS_ON_START || 'true').toLowerCase() === 'true';
+    if (autoMigrate) {
+      console.log('Running database migrations…');
+      await runMigrations();
+    }
     await initDB();
     httpServer = app.listen(env.port, () => {
       console.log(`ACL & AAIRI Backend listening on http://localhost:${env.port} (${env.nodeEnv})`);

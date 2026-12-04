@@ -8,7 +8,7 @@ function notFoundHandler(req, res) {
 function errorHandler(err, req, res, next) {
   const reqId = res.locals.requestId || 'no-req-id';
   const safeDetail = err && err.code ? `${err.code}` : (err && err.message) || 'Unknown error';
-  console.error(`[${reqId}] Error:`, safeDetail);
+  console.error(`[${reqId}] Error:`, safeDetail, err && err.sqlMessage ? err.sqlMessage : '', err && err.stack ? err.stack : '');
 
   if (err && err.message && err.message.includes('not allowed by CORS')) {
     return sendError(res, 403, 'CORS_FORBIDDEN', err.message);

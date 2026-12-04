@@ -32,24 +32,44 @@ function mapFee(row) {
   };
 }
 
+function sortPlans(rows) {
+  return [...rows].sort((a, b) => {
+    const rec = Number(Boolean(b.is_recommended)) - Number(Boolean(a.is_recommended));
+    if (rec !== 0) return rec;
+    const order = Number(a.display_order || 0) - Number(b.display_order || 0);
+    if (order !== 0) return order;
+    return Number(a.amount) - Number(b.amount);
+  });
+}
+
 async function listFees() {
-  const [rows] = await execute(
-    `SELECT id, slug, name, description, features_json, programme_phase, currency, amount, is_active, is_published,
-            is_recommended, display_order, flutterwave_enabled, bank_transfer_enabled, current_version, created_at, updated_at
-     FROM aairi_fee_configurations ORDER BY display_order ASC, amount ASC, name ASC`
-  );
-  return rows.map(mapFee);
+  try {
+    const [rows] = await execute(
+      `SELECT * FROM aairi_fee_configurations ORDER BY amount ASC, name ASC`
+    );
+    return sortPlans(rows.map(mapFee));
+  } catch (err) {
+    if (err.code === 'ER_NO_SUCH_TABLE') {
+      console.error('aairi_fee_configurations is missing. Run npm run db:migrate.');
+      return [];
+    }
+    throw err;
+  }
 }
 
 async function listPublishedPlans() {
-  const [rows] = await execute(
-    `SELECT id, slug, name, description, features_json, programme_phase, currency, amount,
-            is_recommended, display_order
-     FROM aairi_fee_configurations
-     WHERE is_published = 1 AND is_active = 1
-     ORDER BY is_recommended DESC, display_order ASC, amount ASC`
-  );
-  return rows.map(mapFee);
+  try {
+    const [rows] = await execute(
+      `SELECT * FROM aairi_fee_configurations WHERE is_published = 1 AND is_active = 1`
+    );
+    return sortPlans(rows.map(mapFee));
+  } catch (err) {
+    if (err.code === 'ER_NO_SUCH_TABLE') {
+      console.error('aairi_fee_configurations is missing. Run npm run db:migrate.');
+      return [];
+    }
+    throw err;
+  }
 }
 
 async function findFeeById(id) {

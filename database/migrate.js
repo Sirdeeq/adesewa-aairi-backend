@@ -66,6 +66,31 @@ async function releaseLock(conn) {
   }
 }
 
+async function ensureFeePlanColumns(conn) {
+  const [tables] = await conn.execute(
+    `SELECT COUNT(*) AS n FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aairi_fee_configurations'`
+  );
+  if (!Number(tables[0].n)) return;
+
+  const columns = [
+    ['is_recommended', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['display_order', 'INT NOT NULL DEFAULT 0'],
+    ['features_json', 'JSON NULL'],
+  ];
+  for (const [name, definition] of columns) {
+    const [rows] = await conn.execute(
+      `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aairi_fee_configurations' AND COLUMN_NAME = ?`,
+      [name]
+    );
+    if (!Number(rows[0].n)) {
+      console.log(`Adding missing column aairi_fee_configurations.${name}`);
+      await conn.query(`ALTER TABLE aairi_fee_configurations ADD COLUMN ${name} ${definition}`);
+    }
+  }
+}
+
 async function runMigrations() {
   const conn = await createConnection();
   try {
@@ -102,6 +127,15 @@ async function runMigrations() {
         );
         executedCount += 1;
       } catch (err) {
+        if (err.code === 'ER_DUP_FIELDNAME' || err.code === 'ER_DUP_KEYNAME') {
+          console.warn(`Migration "${filename}" already present in schema; recording as applied.`);
+          await conn.execute(
+            'INSERT INTO schema_migrations (filename, checksum) VALUES (?, ?)',
+            [filename, checksum]
+          );
+          executedCount += 1;
+          continue;
+        }
         console.error(
           `Migration "${filename}" failed: ${err.message}\n` +
             'NOTE: MySQL DDL statements perform implicit commits and cannot be rolled back with a transaction.\n' +
@@ -110,6 +144,8 @@ async function runMigrations() {
         throw err;
       }
     }
+
+    await ensureFeePlanColumns(conn);
 
     console.log(
       executedCount === 0
