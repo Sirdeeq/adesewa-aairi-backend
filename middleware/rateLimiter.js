@@ -29,7 +29,25 @@ const applicationRateLimiter = createRateLimiter({
   max: 10,
 });
 
+const statusRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+});
+
+const loginRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+});
+
+const passwordResetRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+});
+
 module.exports = {
   formRateLimiter,
   applicationRateLimiter,
+  statusRateLimiter,
+  loginRateLimiter,
+  passwordResetRateLimiter,
 };

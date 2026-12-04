@@ -1,0 +1,32 @@
+CREATE TABLE IF NOT EXISTS aairi_investor_interests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  registration_code VARCHAR(32) NOT NULL,
+  full_name VARCHAR(120) NOT NULL,
+  organisation VARCHAR(150) NOT NULL,
+  role VARCHAR(120) NULL,
+  email VARCHAR(190) NOT NULL,
+  phone VARCHAR(40) NULL,
+  investor_type ENUM(
+    'Impact Investor',
+    'Development Finance Institution (DFI)',
+    'Financial Institution',
+    'Agricultural Investment Fund',
+    'Institutional Investor',
+    'Private / HNW Investor',
+    'International Business Network'
+  ) NOT NULL,
+  forum_interest JSON NOT NULL,
+  focus_value_chains JSON NOT NULL,
+  ticket_size_range VARCHAR(80) NULL,
+  notes TEXT NULL,
+  consent_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  legacy_mongo_id VARCHAR(24) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_aairi_investor_registration_code (registration_code),
+  UNIQUE KEY uq_aairi_investor_legacy_mongo_id (legacy_mongo_id),
+  KEY idx_aairi_investor_email (email),
+  KEY idx_aairi_investor_type (investor_type),
+  KEY idx_aairi_investor_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

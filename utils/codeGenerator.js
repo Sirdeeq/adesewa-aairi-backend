@@ -6,6 +6,12 @@ function generateReferenceCode(prefix) {
   return `${prefix}-${year}-${suffix}`;
 }
 
+function generateFinanceReference(prefix) {
+  const year = new Date().getFullYear();
+  const suffix = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `${prefix}-${year}-${suffix}`;
+}
+
 function hashIp(ip) {
   if (!ip) return null;
   return crypto.createHash('sha256').update(String(ip)).digest('hex');
@@ -13,5 +19,6 @@ function hashIp(ip) {
 
 module.exports = {
   generateReferenceCode,
+  generateFinanceReference,
   hashIp,
 };

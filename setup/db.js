@@ -1,26 +1,90 @@
-const mongoose = require('mongoose');
+const mysql = require('mysql2/promise');
 const env = require('./env');
 
-async function connectDB() {
-  if (!env.mongoUri || env.mongoUri.includes('<cluster-host>')) {
-    throw new Error(
-      'MONGODB_URI is not configured with a valid cluster host. Update Backend/.env with your MongoDB Atlas connection string.'
-    );
-  }
+let pool = null;
 
-  await mongoose.connect(env.mongoUri, {
-    serverSelectionTimeoutMS: 10000,
+function createPool() {
+  env.validateDbEnv();
+
+  return mysql.createPool({
+    host: env.db.host,
+    port: env.db.port,
+    user: env.db.user,
+    password: env.db.password,
+    database: env.db.database,
+    waitForConnections: true,
+    connectionLimit: env.db.connectionLimit,
+    queueLimit: 0,
+    connectTimeout: 10000,
+    timezone: 'Z',
+    charset: 'utf8mb4',
+    ssl: env.db.ssl ? { rejectUnauthorized: true } : undefined,
+    allowPublicKeyRetrieval: !env.db.ssl,
   });
-
-  console.log(`MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`);
-  return mongoose.connection;
 }
 
-function isDbConnected() {
-  return mongoose.connection.readyState === 1;
+function getPool() {
+  if (!pool) {
+    pool = createPool();
+  }
+  return pool;
+}
+
+async function initDB() {
+  const activePool = getPool();
+  await activePool.execute('SELECT 1');
+  console.log(`MySQL pool connected: ${env.db.database}`);
+  return activePool;
+}
+
+async function isDbConnected() {
+  try {
+    const activePool = getPool();
+    await activePool.execute('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function execute(sql, params = []) {
+  const activePool = getPool();
+  return activePool.execute(sql, params);
+}
+
+async function withTransaction(callback) {
+  const activePool = getPool();
+  const connection = await activePool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await callback(connection);
+    await connection.commit();
+    return result;
+  } catch (err) {
+    try {
+      await connection.rollback();
+    } catch {
+      // Ignore rollback errors if connection is already lost
+    }
+    throw err;
+  } finally {
+    connection.release();
+  }
+}
+
+async function closeDB() {
+  if (pool) {
+    const closingPool = pool;
+    pool = null;
+    await closingPool.end();
+  }
 }
 
 module.exports = {
-  connectDB,
+  getPool,
+  initDB,
   isDbConnected,
+  execute,
+  withTransaction,
+  closeDB,
 };

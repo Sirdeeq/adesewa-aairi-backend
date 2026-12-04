@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS aairi_applications (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_number VARCHAR(32) NOT NULL,
+  applicant_email VARCHAR(190) NOT NULL,
+  enterprise_name VARCHAR(180) NOT NULL,
+  country_of_operation VARCHAR(100) NOT NULL,
+  primary_value_chain VARCHAR(150) NOT NULL,
+  capital_needed_usd DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+  payload JSON NOT NULL,
+  status ENUM('received', 'under_review', 'shortlisted', 'not_selected') NOT NULL DEFAULT 'received',
+  consent_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  legacy_mongo_id VARCHAR(24) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_aairi_app_reference_number (reference_number),
+  UNIQUE KEY uq_aairi_app_legacy_mongo_id (legacy_mongo_id),
+  KEY idx_aairi_app_ref_email (reference_number, applicant_email),
+  KEY idx_aairi_app_email (applicant_email),
+  KEY idx_aairi_app_status (status),
+  KEY idx_aairi_app_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

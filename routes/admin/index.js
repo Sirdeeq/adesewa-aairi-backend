@@ -1,0 +1,51 @@
+const express = require('express');
+const authenticate = require('../../middleware/authenticate');
+const authorize = require('../../middleware/authorize');
+const adminOrigin = require('../../middleware/adminOrigin');
+const { loginRateLimiter, passwordResetRateLimiter } = require('../../middleware/rateLimiter');
+const authController = require('../../controllers/admin/authController');
+const userController = require('../../controllers/admin/userController');
+const auditController = require('../../controllers/admin/auditController');
+const settingsController = require('../../controllers/admin/settingsController');
+const dashboardController = require('../../controllers/admin/dashboardController');
+const operationsController = require('../../controllers/admin/operationsController');
+
+const router = express.Router();
+
+router.use(adminOrigin);
+
+router.post('/auth/login', loginRateLimiter, authController.login);
+router.post('/auth/refresh', authController.refresh);
+router.post('/auth/logout', authController.logout);
+router.post('/auth/forgot-password', passwordResetRateLimiter, authController.forgotPassword);
+router.post('/auth/reset-password', passwordResetRateLimiter, authController.resetPassword);
+router.post('/auth/activate', authController.activate);
+
+router.get('/auth/me', authenticate, authController.me);
+router.get('/dashboard/overview', authenticate, dashboardController.overview);
+
+router.get('/applications', authenticate, authorize('applications.read'), operationsController.listApplications);
+router.get('/applications/:id', authenticate, authorize('applications.read'), operationsController.getApplication);
+router.patch(
+  '/applications/:id/status',
+  authenticate,
+  authorize('applications.status'),
+  operationsController.updateApplicationStatus
+);
+router.get('/enquiries', authenticate, authorize('enquiries.read'), operationsController.listEnquiries);
+router.get('/investors', authenticate, authorize('investors.read'), operationsController.listInvestors);
+router.get('/sponsorships', authenticate, authorize('sponsorships.read'), operationsController.listSponsorships);
+
+router.get('/users', authenticate, authorize('users.manage'), userController.listUsers);
+router.post('/users/invite', authenticate, authorize('users.manage'), userController.invite);
+router.post('/users/:id/deactivate', authenticate, authorize('users.manage'), userController.deactivate);
+router.post('/users/:id/revoke-sessions', authenticate, authorize('users.manage'), userController.revokeSessions);
+router.patch('/users/:id/roles', authenticate, authorize('roles.manage'), userController.assignRoles);
+router.get('/roles', authenticate, authorize('users.manage'), userController.listRoles);
+
+router.get('/audit-logs', authenticate, authorize('audit.read'), auditController.listAuditLogs);
+
+router.get('/settings', authenticate, settingsController.getSettings);
+router.patch('/settings', authenticate, authorize('settings.manage'), settingsController.updateSettings);
+
+module.exports = router;

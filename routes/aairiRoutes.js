@@ -8,7 +8,7 @@ const {
   getApplicationStatus,
 } = require('../controllers/aairiController');
 const { validateBody } = require('../middleware/validate');
-const { formRateLimiter, applicationRateLimiter } = require('../middleware/rateLimiter');
+const { formRateLimiter, applicationRateLimiter, statusRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
@@ -73,60 +73,225 @@ const investorInterestSchema = z.object({
   captchaToken: z.string().optional(),
 });
 
-const applicationSchema = z.object({
-  personalInfo: z.object({
-    fullName: z.string().trim().min(2).max(120),
-    roleTitle: z.string().trim().min(2).max(120),
-    email: z.string().trim().email().max(190),
-    phone: z.string().trim().min(6).max(40),
-    countryOfResidence: z.string().trim().min(2).max(100),
-    inclusiveGroupFlags: z.array(z.string()).optional(),
-  }),
-  businessInfo: z.object({
-    enterpriseName: z.string().trim().min(2).max(180),
-    countryOfOperation: z.string().trim().min(2).max(100),
-    yearsInOperation: z.number().nonnegative(),
-    isLegallyRegistered: z.boolean(),
-    registrationNumber: z.string().trim().max(80).optional().or(z.literal('')),
-    websiteOrSocial: z.string().trim().max(255).optional().or(z.literal('')),
-  }),
-  valueChain: z.object({
-    primaryValueChain: z.string().trim().min(2).max(150),
-    secondaryValueChains: z.array(z.string()).optional(),
-  }),
-  developmentAndInvestment: z.object({
-    businessStage: z.string().trim().min(2).max(120),
-    annualRevenueBand: z.string().trim().min(2).max(80),
-    scalabilitySummary: z.string().trim().min(10).max(2000),
-    marketPotentialSummary: z.string().trim().min(10).max(2000),
-    capitalNeededUsd: z.number().nonnegative().optional().default(0),
-    readinessNeeds: z.array(z.string()).optional(),
-  }),
-  socialAndEnvironmentalImpact: z.object({
-    womenYouthPwdRetireeImpact: z.string().trim().min(5).max(2000),
-    environmentalSustainability: z.string().trim().min(5).max(2000),
-  }),
-  supportingDocuments: z
-    .array(
-      z.object({
-        documentType: z.string(),
-        fileKey: z.string(),
-        fileName: z.string(),
-      })
-    )
-    .optional(),
-  consent: z.object({
-    accurateInformationDeclared: z.literal(true),
-    privacyPolicyAccepted: z.literal(true),
-    bootcampFeeAcknowledged: z.literal(true),
-  }),
-  captchaToken: z.string().optional(),
-});
+function maxWords(max) {
+  return (value) => {
+    const count = value.trim() === '' ? 0 : value.trim().split(/\s+/).length;
+    return count >= 1 && count <= max;
+  };
+}
+
+const applicationSchema = z
+  .object({
+    personalInfo: z.object({
+      fullName: z.string().trim().min(2).max(120),
+      title: z.string().trim().min(2).max(80),
+      gender: z.string().trim().min(1).max(80),
+      age: z.string().trim().min(1).max(10),
+      country: z.string().trim().min(2).max(100),
+      region: z.string().trim().min(2).max(120),
+      email: z.string().trim().email().max(190),
+      phone: z.string().trim().min(6).max(40),
+      highestEducation: z.string().trim().min(2).max(120),
+      preferredLanguage: z.string().trim().min(2).max(80),
+      ownerStatus: z.enum(['Yes, sole owner', 'Yes, co-owner', 'N/A', 'Other']),
+      ownerRoleOther: z.string().trim().max(180).optional().or(z.literal('')),
+      inclusiveOwnershipLeadership: z.enum(['Yes', 'No', 'Prefer not to say', 'N/A']),
+    }),
+    entrepreneurialStory: z.object({
+      aboutYourself: z.string().trim().refine(maxWords(300), 'Maximum 300 words.'),
+      whyStarted: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+      problemSolving: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+      motivationWhenDifficult: z.string().trim().refine(maxWords(200), 'Maximum 200 words.'),
+      challengeOvercome: z.string().trim().refine(maxWords(300), 'Maximum 300 words.'),
+      biggestLesson: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+    }),
+    businessInfo: z.object({
+      enterpriseName: z.string().trim().min(2).max(180),
+      location: z.string().trim().min(2).max(180),
+      yearStarted: z.string().trim().min(2).max(20),
+      registrationStatus: z.enum(['Registered', 'Registration in Progress', 'Not Yet Registered', 'N/A']),
+      productsOrServices: z.string().trim().min(2).max(500),
+      customers: z.array(z.string().trim()).min(1),
+      customersOther: z.string().trim().max(180).optional().or(z.literal('')),
+      customerCountEstimate: z.string().trim().min(1).max(40),
+      generatingIncome: z.enum(['Yes', 'No', 'N/A']),
+      annualRevenueBand: z.enum([
+        'Under $10,000',
+        '$10,000 – $50,000',
+        '$50,000 – $100,000',
+        '$100,000 – $500,000',
+        'Over $500,000',
+        'Prefer not to say',
+        'N/A (no revenue yet)',
+      ]),
+      seekingInvestment: z.enum(['Yes', 'Not currently seeking investment', 'N/A']),
+      investmentUses: z.array(z.string().trim()).min(1),
+      investmentUseOther: z.string().trim().max(180).optional().or(z.literal('')),
+    }),
+    businessHealth: z.object({
+      strengths: z.array(z.string().trim()).min(1).max(5),
+      strengthsOther: z.string().trim().max(180).optional().or(z.literal('')),
+      helpNeeded: z.array(z.string().trim()).min(1),
+      helpNeededOther: z.string().trim().max(180).optional().or(z.literal('')),
+    }),
+    vision: z.object({
+      fiveYearGoal: z.string().trim().refine(maxWords(300), 'Maximum 300 words.'),
+      biggestObstacle: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+      oneChallengeThisYear: z.string().trim().min(5).max(1000),
+    }),
+    resourcesAndPartnerships: z.object({
+      resourcesHave: z.array(z.string().trim()).min(1),
+      resourcesHaveOther: z.string().trim().max(180).optional().or(z.literal('')),
+      resourcesNeed: z.array(z.string().trim()).min(1),
+      resourcesNeedOther: z.string().trim().max(180).optional().or(z.literal('')),
+      canContribute: z.array(z.string().trim()).min(1),
+      canContributeOther: z.string().trim().max(180).optional().or(z.literal('')),
+      interestedInCollaborating: z.enum(['Yes', 'No', 'N/A']),
+      partnerTypes: z.array(z.string().trim()).min(1),
+      partnerTypesOther: z.string().trim().max(180).optional().or(z.literal('')),
+    }),
+    climateAndCommunity: z.object({
+      improveLives: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+      protectEnvironment: z.string().trim().refine(maxWords(250), 'Maximum 250 words.'),
+      climateSmartPractices: z.array(z.string().trim()).min(1),
+      climateSmartOther: z.string().trim().max(180).optional().or(z.literal('')),
+    }),
+    growingAcrossAfrica: z.object({
+      soldOutsideCountry: z.enum(['Yes', 'No', 'N/A']),
+      exportCountries: z.string().trim().max(500).optional().or(z.literal('')),
+      wantToSellInOtherAfricanCountries: z.enum(['Yes', 'No', 'N/A']),
+    }),
+    readinessSelfAssessment: z.object({
+      exportReadiness: z.enum([
+        '1 - Not ready at all',
+        '2',
+        '3',
+        '4',
+        '5 - Fully ready',
+        'N/A (not sure)',
+      ]),
+      investmentReadiness: z.enum([
+        '1 - Not ready at all',
+        '2',
+        '3',
+        '4',
+        '5 - Fully ready',
+        'N/A (not sure)',
+      ]),
+      existingMaterials: z.array(z.string().trim()).min(1),
+    }),
+    commitment: z.object({
+      whyJoinBootcamp: z.string().trim().refine(maxWords(300), 'Maximum 300 words.'),
+      hopeToAchieve: z.string().trim().refine(maxWords(300), 'Maximum 300 words.'),
+      attendAllSessions: z.enum(['Yes', 'No', 'N/A (not sure)']),
+      workWithAfricanEntrepreneurs: z.enum(['Yes', 'No', 'N/A']),
+      mentoringAndInvestorEngagement: z.enum(['Yes', 'No', 'N/A']),
+    }),
+    supportingDocumentsInfo: z.object({
+      requiredChecklist: z.array(z.string().trim()).min(1),
+      optionalChecklist: z.array(z.string().trim()).optional(),
+      websiteOrVideoLink: z.string().trim().max(500).optional().or(z.literal('')),
+    }),
+    supportingDocuments: z
+      .array(
+        z.object({
+          documentType: z.string(),
+          fileKey: z.string(),
+          fileName: z.string(),
+        })
+      )
+      .optional(),
+    consent: z.object({
+      accurateInformationDeclared: z.literal(true),
+      privacyPolicyAccepted: z.literal(true),
+      bootcampFeeAcknowledged: z.literal(true),
+      declarationFullName: z.string().trim().min(2).max(120),
+      declarationEmail: z.string().trim().email().max(190),
+      declarationWhatsapp: z.string().trim().min(6).max(40),
+      declarationSignature: z.string().trim().min(2).max(120),
+      declarationDate: z.string().trim().min(8).max(20),
+      consentFullName: z.string().trim().min(2).max(120),
+      consentEmail: z.string().trim().email().max(190),
+      consentWhatsapp: z.string().trim().min(6).max(40),
+      consentSignature: z.string().trim().min(2).max(120),
+      consentDate: z.string().trim().min(8).max(20),
+    }),
+    captchaToken: z.string().optional(),
+    selectedPlanSlug: z.string().trim().max(80).optional().or(z.literal('')),
+  })
+  .superRefine((data, ctx) => {
+    if (data.personalInfo.ownerStatus === 'Other' && !data.personalInfo.ownerRoleOther?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please describe your role in the business.',
+        path: ['personalInfo', 'ownerRoleOther'],
+      });
+    }
+    if (data.businessInfo.customers.includes('Other') && !data.businessInfo.customersOther?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please specify the other customer group.',
+        path: ['businessInfo', 'customersOther'],
+      });
+    }
+    if (data.businessInfo.investmentUses.includes('Other') && !data.businessInfo.investmentUseOther?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please specify the other investment use.',
+        path: ['businessInfo', 'investmentUseOther'],
+      });
+    }
+    if (data.growingAcrossAfrica.soldOutsideCountry === 'Yes' && !data.growingAcrossAfrica.exportCountries?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please list the countries.',
+        path: ['growingAcrossAfrica', 'exportCountries'],
+      });
+    }
+    const otherChecks = [
+      [data.businessHealth.strengths, data.businessHealth.strengthsOther, ['businessHealth', 'strengthsOther']],
+      [data.businessHealth.helpNeeded, data.businessHealth.helpNeededOther, ['businessHealth', 'helpNeededOther']],
+      [
+        data.resourcesAndPartnerships.resourcesHave,
+        data.resourcesAndPartnerships.resourcesHaveOther,
+        ['resourcesAndPartnerships', 'resourcesHaveOther'],
+      ],
+      [
+        data.resourcesAndPartnerships.resourcesNeed,
+        data.resourcesAndPartnerships.resourcesNeedOther,
+        ['resourcesAndPartnerships', 'resourcesNeedOther'],
+      ],
+      [
+        data.resourcesAndPartnerships.canContribute,
+        data.resourcesAndPartnerships.canContributeOther,
+        ['resourcesAndPartnerships', 'canContributeOther'],
+      ],
+      [
+        data.resourcesAndPartnerships.partnerTypes,
+        data.resourcesAndPartnerships.partnerTypesOther,
+        ['resourcesAndPartnerships', 'partnerTypesOther'],
+      ],
+      [
+        data.climateAndCommunity.climateSmartPractices,
+        data.climateAndCommunity.climateSmartOther,
+        ['climateAndCommunity', 'climateSmartOther'],
+      ],
+    ];
+    otherChecks.forEach(([selected, other, path]) => {
+      if (selected.includes('Other') && !String(other || '').trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Please specify Other.',
+          path,
+        });
+      }
+    });
+  });
 
 router.post('/contact', formRateLimiter, validateBody(aairiContactSchema), submitAairiContact);
 router.post('/sponsorship', formRateLimiter, validateBody(sponsorshipSchema), submitSponsorship);
 router.post('/investors/interest', formRateLimiter, validateBody(investorInterestSchema), submitInvestorInterest);
 router.post('/applications', applicationRateLimiter, validateBody(applicationSchema), submitApplication);
-router.get('/applications/:referenceNumber/status', getApplicationStatus);
+router.get('/applications/:referenceNumber/status', statusRateLimiter, getApplicationStatus);
 
 module.exports = router;

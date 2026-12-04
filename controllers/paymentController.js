@@ -1,0 +1,120 @@
+const { z } = require('zod');
+const paymentService = require('../services/payments/paymentService');
+const { sendSuccess, sendError } = require('../utils/response');
+
+const tokenParam = (req) => req.headers['x-invoice-token'] || req.query.token || req.body?.token;
+
+async function plans(req, res, next) {
+  try {
+    return sendSuccess(res, 200, { plans: await paymentService.listPublishedPlans() });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function methods(req, res, next) {
+  try {
+    return sendSuccess(res, 200, await paymentService.getMethods());
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getInvoice(req, res, next) {
+  try {
+    const data = await paymentService.getInvoiceForToken(req.params.token);
+    return sendSuccess(res, 200, data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function initFlutterwave(req, res, next) {
+  try {
+    const result = await paymentService.initializeFlutterwave(tokenParam(req));
+    return sendSuccess(res, 201, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifyFlutterwave(req, res, next) {
+  try {
+    const parsed = z
+      .object({
+        transactionId: z.union([z.string(), z.number()]),
+        txRef: z.string().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'transactionId is required.');
+    const result = await paymentService.verifyFlutterwave(parsed.data);
+    return sendSuccess(res, 200, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function initBankTransfer(req, res, next) {
+  try {
+    const result = await paymentService.initializeBankTransfer(tokenParam(req));
+    return sendSuccess(res, 201, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function submitBankTransfer(req, res, next) {
+  try {
+    const parsed = z
+      .object({
+        token: z.string().min(20),
+        reference: z.string().min(8),
+        senderAccountName: z.string().min(2).max(180),
+        sendingBank: z.string().min(2).max(180),
+        sendingCountry: z.string().min(2).max(100),
+        transferDate: z.string().min(8),
+        declaredAmount: z.coerce.number().positive(),
+        declaredCurrency: z.string().length(3),
+        bankTransactionReference: z.string().max(120).optional(),
+        narration: z.string().max(255).optional(),
+        notes: z.string().max(2000).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) return sendError(res, 422, 'VALIDATION_ERROR', 'Invalid bank transfer submission.');
+    const stored = req.file ? paymentService.persistUpload(req.file) : null;
+    const result = await paymentService.submitBankProof(parsed.data.token, parsed.data, stored);
+    return sendSuccess(res, 201, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function status(req, res, next) {
+  try {
+    const result = await paymentService.getStatusByReference(req.params.reference, tokenParam(req));
+    return sendSuccess(res, 200, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function receipt(req, res, next) {
+  try {
+    const result = await paymentService.getReceipt(req.params.reference, tokenParam(req));
+    return sendSuccess(res, 200, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = {
+  plans,
+  methods,
+  getInvoice,
+  initFlutterwave,
+  verifyFlutterwave,
+  initBankTransfer,
+  submitBankTransfer,
+  status,
+  receipt,
+};

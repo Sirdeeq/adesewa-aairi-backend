@@ -1,5 +1,7 @@
 # Dependencies
 node_modules/
+uploads/
+uploads/cms/
 
 # Environment variables (keep .env.example tracked)
 .env

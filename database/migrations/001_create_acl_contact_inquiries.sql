@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS acl_contact_inquiries (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  inquiry_code VARCHAR(32) NOT NULL,
+  full_name VARCHAR(120) NOT NULL,
+  email VARCHAR(190) NOT NULL,
+  phone_number VARCHAR(40) NOT NULL,
+  organization VARCHAR(150) NULL,
+  state_or_location VARCHAR(120) NULL,
+  category VARCHAR(100) NOT NULL,
+  message TEXT NOT NULL,
+  consent_given TINYINT(1) NOT NULL DEFAULT 1,
+  ip_hash CHAR(64) NULL,
+  legacy_mongo_id VARCHAR(24) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_acl_contact_inquiry_code (inquiry_code),
+  UNIQUE KEY uq_acl_contact_legacy_mongo_id (legacy_mongo_id),
+  KEY idx_acl_contact_email (email),
+  KEY idx_acl_contact_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -2,8 +2,9 @@ const { isDbConnected } = require('../setup/db');
 const { sendSuccess, sendError } = require('../utils/response');
 
 async function getHealth(req, res) {
-  if (!isDbConnected()) {
-    return sendError(res, 503, 'DB_UNAVAILABLE', 'MongoDB is not connected.');
+  const connected = await isDbConnected();
+  if (!connected) {
+    return sendError(res, 503, 'DB_UNAVAILABLE', 'Database is not connected.');
   }
 
   return sendSuccess(res, 200, {

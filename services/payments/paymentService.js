@@ -1,0 +1,506 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const env = require('../../setup/env');
+const { generateFinanceReference } = require('../../utils/codeGenerator');
+const { sha256 } = require('../../utils/cryptoHash');
+const { withTransaction } = require('../../setup/db');
+const applicationRepository = require('../../repositories/aairiApplicationRepository');
+const repos = require('../../repositories/paymentRepositories');
+const adminAuditRepository = require('../../repositories/admin/adminAuditRepository');
+const flutterwaveService = require('./flutterwaveService');
+
+function fail(statusCode, code, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  err.code = code;
+  throw err;
+}
+
+function assertPaymentsEnabled() {
+  if (!env.payments.enabled) {
+    fail(503, 'PAYMENTS_DISABLED', 'Payment collection is not enabled.');
+  }
+}
+
+function uploadRoot() {
+  return env.payments.uploadDir || path.join(__dirname, '../../uploads/payment-proofs');
+}
+
+function publicInvoice(invoice, extra = {}) {
+  const payload = invoice.payload || {};
+  const fullName = payload.personalInfo?.fullName || invoice.applicant_email;
+  return {
+    invoiceNumber: invoice.invoice_number,
+    status: invoice.status,
+    amountDue: invoice.amount_due,
+    amountPaid: invoice.amount_paid,
+    currency: invoice.currency,
+    description: invoice.description,
+    dueAt: invoice.due_at,
+    issuedAt: invoice.issued_at,
+    applicationReference: invoice.application_reference,
+    enterpriseName: invoice.enterprise_name,
+    applicantEmail: invoice.applicant_email,
+    applicantName: fullName,
+    feeName: invoice.fee_name,
+    ...extra,
+  };
+}
+
+async function getMethods() {
+  const bank = await repos.getBankSettings();
+  return {
+    paymentsEnabled: env.payments.enabled,
+    flutterwave: {
+      enabled: env.payments.enabled && env.payments.flutterwaveEnabled,
+      label: 'Pay online (Flutterwave)',
+    },
+    bankTransfer: {
+      enabled: env.payments.enabled && env.payments.bankTransferEnabled,
+      label: bank?.label || 'International Bank Transfer (SWIFT)',
+      details: env.payments.enabled && env.payments.bankTransferEnabled ? bank : null,
+    },
+  };
+}
+
+async function createFee(body, admin) {
+  const fee = await repos.createFee(body);
+  await adminAuditRepository.create({
+    actorId: admin.id,
+    action: 'fees.create',
+    resourceType: 'aairi_fee',
+    resourceId: fee.id,
+    summary: { slug: fee.slug, amount: fee.amount, currency: fee.currency },
+  });
+  return fee;
+}
+
+async function listPublishedPlans() {
+  return (await repos.listPublishedPlans()).map((plan) => ({
+    id: plan.id,
+    slug: plan.slug,
+    name: plan.name,
+    description: plan.description,
+    features: plan.features,
+    currency: plan.currency,
+    amount: plan.amount,
+    isRecommended: Boolean(plan.is_recommended),
+    displayOrder: plan.display_order,
+    programmePhase: plan.programme_phase,
+  }));
+}
+
+async function updateFee(id, body, admin) {
+  const existing = await repos.findFeeById(id);
+  if (!existing) fail(404, 'NOT_FOUND', 'Fee not found.');
+  const fee = await repos.updateFee(id, {
+    name: body.name ?? existing.name,
+    description: body.description ?? existing.description,
+    features: body.features ?? existing.features,
+    programmePhase: body.programmePhase ?? existing.programme_phase,
+    currency: body.currency ?? existing.currency,
+    amount: body.amount ?? existing.amount,
+    isActive: body.isActive ?? existing.is_active,
+    isRecommended: body.isRecommended ?? existing.is_recommended,
+    displayOrder: body.displayOrder ?? existing.display_order,
+    flutterwaveEnabled: body.flutterwaveEnabled ?? Boolean(existing.flutterwave_enabled),
+    bankTransferEnabled: body.bankTransferEnabled ?? Boolean(existing.bank_transfer_enabled),
+  });
+  await adminAuditRepository.create({
+    actorId: admin.id,
+    action: 'fees.update',
+    resourceType: 'aairi_fee',
+    resourceId: id,
+  });
+  return fee;
+}
+
+async function recommendFee(id, admin) {
+  const fee = await repos.setRecommended(id);
+  if (!fee) fail(404, 'NOT_FOUND', 'Fee not found.');
+  await adminAuditRepository.create({
+    actorId: admin.id,
+    action: 'fees.recommend',
+    resourceType: 'aairi_fee',
+    resourceId: id,
+  });
+  return fee;
+}
+
+async function publishFee(id, admin) {
+  const result = await repos.publishFee(id);
+  if (!result) fail(404, 'NOT_FOUND', 'Fee not found.');
+  await adminAuditRepository.create({
+    actorId: admin.id,
+    action: 'fees.publish',
+    resourceType: 'aairi_fee',
+    resourceId: id,
+    summary: { version: result.version.version_no },
+  });
+  return result.fee;
+}
+
+async function issueInvoiceForApplication(application, feeId, admin, dueAt) {
+  const fee = await repos.findFeeById(feeId);
+  if (!fee || !fee.is_published) fail(422, 'FEE_NOT_PUBLISHED', 'Only published fees can be invoiced.');
+  const version = await repos.currentFeeVersion(feeId);
+  if (!version) fail(422, 'FEE_VERSION_MISSING', 'Fee version is missing.');
+
+  const invoiceNumber = generateFinanceReference('AAIRI-INV');
+  const invoice = await repos.createInvoice({
+    invoiceNumber,
+    applicationId: application.id,
+    feeId: fee.id,
+    feeVersionId: version.id,
+    amountDue: fee.amount,
+    currency: fee.currency,
+    dueAt: dueAt || null,
+    description: fee.name,
+    createdBy: admin?.id || null,
+  });
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  await repos.saveInvoiceToken(invoice.id, sha256(rawToken), new Date(Date.now() + 90 * 24 * 60 * 60 * 1000));
+
+  if (admin?.id) {
+    await adminAuditRepository.create({
+      actorId: admin.id,
+      action: 'invoices.create',
+      resourceType: 'aairi_invoice',
+      resourceId: invoice.id,
+      summary: { invoiceNumber, applicationReference: application.referenceNumber },
+    });
+  }
+
+  return {
+    invoice: publicInvoice(invoice),
+    checkoutPath: `/pay/${rawToken}`,
+    accessToken: rawToken,
+  };
+}
+
+async function issueInvoice({ applicationReference, feeId, dueAt }, admin) {
+  const application = await applicationRepository.findByReference(applicationReference);
+  if (!application) fail(404, 'NOT_FOUND', 'Application not found.');
+  return issueInvoiceForApplication(application, feeId, admin, dueAt);
+}
+
+async function loadInvoiceByToken(token) {
+  if (!token) fail(401, 'UNAUTHORISED_INVOICE', 'A valid payment link is required.');
+  const invoice = await repos.findInvoiceByAccessTokenHash(sha256(token));
+  if (!invoice) fail(404, 'INVOICE_NOT_FOUND', 'This payment link is invalid or has expired.');
+  return invoice;
+}
+
+async function getInvoiceForToken(token) {
+  assertPaymentsEnabled();
+  const invoice = await loadInvoiceByToken(token);
+  const methods = await getMethods();
+  return { invoice: publicInvoice(invoice), methods };
+}
+
+async function initializeFlutterwave(token) {
+  assertPaymentsEnabled();
+  if (!env.payments.flutterwaveEnabled) fail(503, 'FLUTTERWAVE_DISABLED', 'Flutterwave is not enabled.');
+  const invoice = await loadInvoiceByToken(token);
+  if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
+  if (invoice.status === 'cancelled') fail(409, 'INVOICE_CANCELLED', 'This invoice is cancelled.');
+
+  const reference = generateFinanceReference('AAIRI-PAY');
+  const attempt = await repos.createAttempt({
+    invoiceId: invoice.id,
+    reference,
+    method: 'flutterwave',
+    provider: 'flutterwave',
+    expectedAmount: invoice.amount_due,
+    expectedCurrency: invoice.currency,
+    status: 'initiated',
+  });
+
+  const checkout = await flutterwaveService.createHostedCheckout({
+    txRef: reference,
+    amount: Number(invoice.amount_due),
+    currency: invoice.currency,
+    redirectUrl: `${env.payments.publicSiteUrl}/pay/callback?token=${encodeURIComponent(token)}`,
+    customer: {
+      email: invoice.applicant_email,
+      name: invoice.enterprise_name,
+    },
+    meta: { invoiceNumber: invoice.invoice_number },
+  });
+
+  await repos.updateAttempt(attempt.id, { checkout_url: checkout.link, status: 'pending' });
+  await repos.addAttemptHistory(attempt.id, 'initiated', 'pending', null, 'Flutterwave checkout created');
+  return { checkoutUrl: checkout.link, reference };
+}
+
+async function settleVerifiedAttempt(attempt, verifiedAmount, verifiedCurrency, providerTxId, actorId) {
+  const existing = await repos.findPaymentByAttempt(attempt.id);
+  if (existing) return { duplicate: true, payment: existing };
+
+  const invoice = await repos.findInvoiceById(attempt.invoice_id);
+  const amountOk = Number(verifiedAmount) === Number(attempt.expected_amount);
+  const currencyOk = String(verifiedCurrency).toUpperCase() === String(attempt.expected_currency).toUpperCase();
+  if (!amountOk || !currencyOk) {
+    await repos.updateAttempt(attempt.id, { status: 'requires_reconciliation', provider_tx_id: providerTxId || attempt.provider_tx_id });
+    await repos.addAttemptHistory(attempt.id, attempt.status, 'requires_reconciliation', actorId, 'Amount or currency mismatch');
+    fail(409, 'AMOUNT_MISMATCH', 'Verified amount or currency does not match the invoice.');
+  }
+
+  return withTransaction(async () => {
+    const already = await repos.findPaymentByAttempt(attempt.id);
+    if (already) return { duplicate: true, payment: already };
+
+    await repos.updateAttempt(attempt.id, { status: 'verified', provider_tx_id: providerTxId || null });
+    await repos.addAttemptHistory(attempt.id, attempt.status, 'verified', actorId, 'Payment verified');
+    const payment = await repos.createVerifiedPayment({
+      invoiceId: invoice.id,
+      attemptId: attempt.id,
+      paymentReference: generateFinanceReference('AAIRI-PAY'),
+      method: attempt.method,
+      providerTxId,
+      amountReceived: verifiedAmount,
+      currency: verifiedCurrency,
+      verifiedBy: actorId || null,
+      settlementStatus: 'collected',
+    });
+    await repos.markInvoicePaid(invoice.id, verifiedAmount);
+    await repos.createReceipt({
+      receiptNumber: generateFinanceReference('AAIRI-RCP'),
+      paymentId: payment.id,
+      snapshot: {
+        invoiceNumber: invoice.invoice_number,
+        applicationReference: invoice.application_reference,
+        enterpriseName: invoice.enterprise_name,
+        amountReceived: verifiedAmount,
+        currency: verifiedCurrency,
+        method: attempt.method,
+        verifiedAt: new Date().toISOString(),
+      },
+    });
+    return { duplicate: false, payment };
+  });
+}
+
+async function verifyFlutterwave({ transactionId, txRef }) {
+  assertPaymentsEnabled();
+  const data = await flutterwaveService.verifyTransaction(transactionId);
+  const reference = txRef || data.tx_ref;
+  const attempt = await repos.findAttemptByReference(reference);
+  if (!attempt) fail(404, 'ATTEMPT_NOT_FOUND', 'No payment attempt matches that reference.');
+  if (data.status !== 'successful') {
+    await repos.updateAttempt(attempt.id, { status: 'failed', provider_tx_id: String(data.id) });
+    return { verified: false, status: data.status, reference };
+  }
+  const result = await settleVerifiedAttempt(attempt, data.amount, data.currency, String(data.id), null);
+  return { verified: true, duplicate: result.duplicate, reference };
+}
+
+async function handleFlutterwaveWebhook(headers, body) {
+  const hash = headers['verif-hash'] || headers['flutterwave-signature'];
+  if (!flutterwaveService.isValidV3Webhook(hash) && env.payments.flutterwaveWebhookSecret) {
+    fail(401, 'INVALID_WEBHOOK', 'Invalid webhook signature.');
+  }
+  const txRef = body?.data?.tx_ref || body?.txRef;
+  const id = body?.data?.id;
+  const eventKey = String(body?.id || body?.data?.id || `${txRef}-${Date.now()}`);
+  const recorded = await repos.recordWebhook({
+    provider: 'flutterwave',
+    eventKey,
+    eventType: typeof body?.event === 'string' ? body.event : body?.event?.type,
+    relatedReference: txRef,
+    summary: { status: body?.data?.status, txRef },
+  });
+  if (recorded.duplicate) return { duplicate: true };
+  try {
+    if (id) {
+      await verifyFlutterwave({ transactionId: id, txRef });
+    }
+    await repos.markWebhookProcessed(recorded.id, 'processed');
+    return { duplicate: false };
+  } catch (err) {
+    await repos.markWebhookProcessed(recorded.id, 'failed', err.message);
+    throw err;
+  }
+}
+
+async function initializeBankTransfer(token) {
+  assertPaymentsEnabled();
+  if (!env.payments.bankTransferEnabled) fail(503, 'BANK_TRANSFER_DISABLED', 'Bank transfer is not enabled.');
+  const invoice = await loadInvoiceByToken(token);
+  if (invoice.status === 'paid') fail(409, 'INVOICE_PAID', 'This invoice is already paid.');
+  const bank = await repos.getBankSettings();
+  const reference = generateFinanceReference('AAIRI-BTR');
+  await repos.createAttempt({
+    invoiceId: invoice.id,
+    reference,
+    method: 'bank_transfer',
+    provider: 'polaris',
+    expectedAmount: invoice.amount_due,
+    expectedCurrency: invoice.currency,
+    status: 'awaiting_proof',
+  });
+  return {
+    reference,
+    invoice: publicInvoice(invoice),
+    bank,
+    narrationHint: reference,
+  };
+}
+
+async function submitBankProof(token, fields, file) {
+  assertPaymentsEnabled();
+  const invoice = await loadInvoiceByToken(token);
+  const attempt = await repos.findAttemptByReference(fields.reference);
+  if (!attempt || attempt.invoice_id !== invoice.id || attempt.method !== 'bank_transfer') {
+    fail(404, 'ATTEMPT_NOT_FOUND', 'Bank transfer reference is invalid for this invoice.');
+  }
+  const existing = await repos.findBankSubmissionByAttempt(attempt.id);
+  if (existing) fail(409, 'EVIDENCE_EXISTS', 'Proof of payment has already been submitted for this attempt.');
+  if (!file) fail(422, 'FILE_REQUIRED', 'A proof of payment file is required.');
+
+  const submission = await repos.createBankSubmission({
+    attemptId: attempt.id,
+    senderAccountName: fields.senderAccountName,
+    sendingBank: fields.sendingBank,
+    sendingCountry: fields.sendingCountry,
+    transferDate: fields.transferDate,
+    declaredAmount: fields.declaredAmount,
+    declaredCurrency: fields.declaredCurrency,
+    bankTransactionReference: fields.bankTransactionReference,
+    narration: fields.narration,
+    notes: fields.notes,
+  });
+  await repos.addDocument(submission.id, file);
+  await repos.updateAttempt(attempt.id, { status: 'awaiting_verification' });
+  await repos.addAttemptHistory(attempt.id, attempt.status, 'awaiting_verification', null, 'Proof of payment uploaded');
+  return { submitted: true, reference: attempt.reference };
+}
+
+async function reviewBankTransfer(id, action, body, admin) {
+  const submission = await repos.findBankSubmissionById(id);
+  if (!submission) fail(404, 'NOT_FOUND', 'Bank transfer submission not found.');
+  const attempt = await repos.findAttemptById(submission.attempt_id);
+
+  if (action === 'reject') {
+    await repos.updateBankSubmission(id, {
+      review_status: 'rejected',
+      review_notes: body.notes || null,
+      verified_by: admin.id,
+      verified_at: new Date(),
+    });
+    await repos.updateAttempt(attempt.id, { status: 'rejected' });
+    await repos.addAttemptHistory(attempt.id, attempt.status, 'rejected', admin.id, body.notes);
+    await adminAuditRepository.create({
+      actorId: admin.id,
+      action: 'bank_transfers.reject',
+      resourceType: 'bank_transfer',
+      resourceId: id,
+    });
+    return { rejected: true };
+  }
+
+  if (action === 'request-information') {
+    await repos.updateBankSubmission(id, { review_status: 'information_requested', review_notes: body.notes || null });
+    return { requested: true };
+  }
+
+  const actualAmount = body.actualAmount ?? submission.declared_amount;
+  const actualCurrency = body.actualCurrency ?? submission.declared_currency;
+  await repos.updateBankSubmission(id, {
+    review_status: 'approved',
+    actual_amount: actualAmount,
+    actual_currency: actualCurrency,
+    bank_statement_reference: body.bankStatementReference || null,
+    review_notes: body.notes || null,
+    verified_by: admin.id,
+    verified_at: new Date(),
+  });
+  await settleVerifiedAttempt(attempt, actualAmount, actualCurrency, body.bankStatementReference || null, admin.id);
+  await adminAuditRepository.create({
+    actorId: admin.id,
+    action: 'bank_transfers.approve',
+    resourceType: 'bank_transfer',
+    resourceId: id,
+  });
+  return { approved: true };
+}
+
+async function getStatusByReference(reference, token) {
+  const invoice = await loadInvoiceByToken(token);
+  const attempt = await repos.findAttemptByReference(reference);
+  if (!attempt || attempt.invoice_id !== invoice.id) fail(404, 'ATTEMPT_NOT_FOUND', 'Payment reference not found.');
+  const payment = await repos.findPaymentByAttempt(attempt.id);
+  const receipt = payment ? await repos.findReceiptByPayment(payment.id) : null;
+  return {
+    reference: attempt.reference,
+    method: attempt.method,
+    status: attempt.status,
+    invoiceStatus: invoice.status,
+    receiptNumber: receipt?.receipt_number || null,
+  };
+}
+
+async function getReceipt(reference, token) {
+  const status = await getStatusByReference(reference, token);
+  if (!status.receiptNumber) fail(404, 'RECEIPT_NOT_FOUND', 'No verified receipt is available yet.');
+  const attempt = await repos.findAttemptByReference(reference);
+  const payment = await repos.findPaymentByAttempt(attempt.id);
+  return repos.findReceiptByPayment(payment.id);
+}
+
+function persistUpload(file) {
+  const allowed = ['application/pdf', 'image/jpeg', 'image/png'];
+  if (!allowed.includes(file.mimetype)) fail(422, 'INVALID_FILE', 'Only PDF, JPG and PNG files are accepted.');
+  const maxBytes = env.payments.maxUploadMb * 1024 * 1024;
+  if (file.size > maxBytes) fail(422, 'FILE_TOO_LARGE', `Maximum upload size is ${env.payments.maxUploadMb} MB.`);
+  const dir = uploadRoot();
+  fs.mkdirSync(dir, { recursive: true });
+  const storedName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${path.extname(file.originalname || '')}`;
+  const dest = path.join(dir, storedName);
+  fs.writeFileSync(dest, file.buffer);
+  return {
+    storageKey: storedName,
+    originalName: file.originalname,
+    mimeType: file.mimetype,
+    byteSize: file.size,
+  };
+}
+
+async function documentAbsolutePath(documentId, admin) {
+  if (!admin) fail(403, 'FORBIDDEN', 'Not allowed.');
+  const doc = await repos.findDocumentById(documentId);
+  if (!doc) fail(404, 'NOT_FOUND', 'Document not found.');
+  return path.join(uploadRoot(), doc.storage_key);
+}
+
+module.exports = {
+  getMethods,
+  listPublishedPlans,
+  createFee,
+  updateFee,
+  recommendFee,
+  publishFee,
+  issueInvoice,
+  issueInvoiceForApplication,
+  getInvoiceForToken,
+  initializeFlutterwave,
+  verifyFlutterwave,
+  handleFlutterwaveWebhook,
+  initializeBankTransfer,
+  submitBankProof,
+  reviewBankTransfer,
+  getStatusByReference,
+  getReceipt,
+  persistUpload,
+  documentAbsolutePath,
+  listFees: repos.listFees,
+  listInvoices: repos.listInvoices,
+  listAttempts: repos.listAttempts,
+  listBankSubmissions: repos.listBankSubmissions,
+  findBankSubmissionById: repos.findBankSubmissionById,
+  listDocuments: repos.listDocuments,
+  financeTotals: repos.financeTotals,
+  getBankSettings: repos.getBankSettings,
+};
