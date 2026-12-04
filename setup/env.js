@@ -3,6 +3,47 @@ const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
+function parseDatabaseUrl(raw) {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, '')).split('/')[0];
+    const sslMode = (parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '').toUpperCase();
+    const sslFlag = parsed.searchParams.get('ssl');
+    const ssl =
+      sslMode === 'REQUIRED' ||
+      sslMode === 'VERIFY_CA' ||
+      sslMode === 'VERIFY_IDENTITY' ||
+      String(sslFlag || '').toLowerCase() === 'true';
+    return {
+      host: parsed.hostname,
+      port: parsed.port ? Number(parsed.port) : 3306,
+      user: decodeURIComponent(parsed.username || ''),
+      password: decodeURIComponent(parsed.password || ''),
+      database,
+      ssl,
+    };
+  } catch {
+    throw new Error('DATABASE_URL is not a valid MySQL connection URI.');
+  }
+}
+
+const fromUrl = parseDatabaseUrl(process.env.DATABASE_URL);
+const sslRequested =
+  String(process.env.DB_SSL || (fromUrl?.ssl ? 'true' : 'false')).toLowerCase() === 'true';
+const sslCa = process.env.DB_SSL_CA ? process.env.DB_SSL_CA.replace(/\\n/g, '\n') : '';
+const sslRejectUnauthorized = sslCa
+  ? String(process.env.DB_SSL_REJECT_UNAUTHORIZED || 'true').toLowerCase() !== 'false'
+  : String(process.env.DB_SSL_REJECT_UNAUTHORIZED || 'false').toLowerCase() === 'true';
+
+function mysqlSsl() {
+  if (!sslRequested) return undefined;
+  return {
+    rejectUnauthorized: sslRejectUnauthorized,
+    ...(sslCa ? { ca: sslCa } : {}),
+  };
+}
+
 const env = {
   port: Number(process.env.PORT) || 8080,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -11,13 +52,14 @@ const env = {
     .map((origin) => origin.trim())
     .filter(Boolean),
   db: {
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER || '',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'acl_aairi_db',
+    host: process.env.DB_HOST || fromUrl?.host || '127.0.0.1',
+    port: Number(process.env.DB_PORT || fromUrl?.port) || 3306,
+    user: process.env.DB_USER || fromUrl?.user || '',
+    password: process.env.DB_PASSWORD || fromUrl?.password || '',
+    database: process.env.DB_NAME || fromUrl?.database || 'acl_aairi_db',
     connectionLimit: Math.max(1, Number(process.env.DB_CONNECTION_LIMIT) || 10),
-    ssl: String(process.env.DB_SSL || 'false').toLowerCase() === 'true',
+    ssl: sslRequested,
+    sslOptions: mysqlSsl(),
   },
   mongoUri: process.env.MONGODB_URI || '',
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET || '',

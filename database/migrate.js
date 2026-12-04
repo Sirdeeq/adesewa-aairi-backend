@@ -33,7 +33,7 @@ async function createConnection() {
     timezone: 'Z',
     charset: 'utf8mb4',
     multipleStatements: true,
-    ssl: env.db.ssl ? { rejectUnauthorized: true } : undefined,
+    ssl: env.db.sslOptions,
     allowPublicKeyRetrieval: !env.db.ssl,
   });
 }

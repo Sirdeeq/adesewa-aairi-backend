@@ -15,10 +15,10 @@ function createPool() {
     waitForConnections: true,
     connectionLimit: env.db.connectionLimit,
     queueLimit: 0,
-    connectTimeout: 10000,
+    connectTimeout: 20000,
     timezone: 'Z',
     charset: 'utf8mb4',
-    ssl: env.db.ssl ? { rejectUnauthorized: true } : undefined,
+    ssl: env.db.sslOptions,
     allowPublicKeyRetrieval: !env.db.ssl,
   });
 }

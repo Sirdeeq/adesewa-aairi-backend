@@ -116,6 +116,21 @@ If migrating an existing MongoDB deployment:
 
 ---
 
+## Render + Aiven MySQL
+
+1. Create a **Web Service** from the Backend repo (Node).
+2. **Build command:** `npm install`
+3. **Start command:** `npm run db:migrate && npm start`
+4. Open **Environment** and paste the keys from `.env.render` (local copy; not committed).
+5. You can set either `DATABASE_URL` **or** the split `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` fields. Aiven needs `DB_SSL=true`.
+6. Do not set `PORT` on Render — the platform provides it.
+7. Add your live frontend origins to `ALLOWED_ORIGINS` (public site + admin Netlify URL).
+8. After the first deploy, if the Aiven database is empty, set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, then run `npm run admin:bootstrap` from a one-off shell, or SSH/start command once.
+
+Health check: `GET /api/v1/health`
+
+---
+
 ## Production Deployment & Backup / Rollback
 
 - **Managed MySQL:** Provision an external MySQL 8.x instance (e.g., Aiven, DigitalOcean Managed MySQL, AWS RDS, or Railway MySQL) since Node hosts like Render do not include managed MySQL by default.
