@@ -91,6 +91,25 @@ async function ensureFeePlanColumns(conn) {
   }
 }
 
+async function ensureEnquiryStatus(conn) {
+  const [tables] = await conn.execute(
+    `SELECT COUNT(*) AS n FROM information_schema.TABLES
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aairi_contact_enquiries'`
+  );
+  if (!Number(tables[0].n)) return;
+  const [rows] = await conn.execute(
+    `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aairi_contact_enquiries' AND COLUMN_NAME = 'status'`
+  );
+  if (!Number(rows[0].n)) {
+    console.log('Adding missing column aairi_contact_enquiries.status');
+    await conn.query(
+      `ALTER TABLE aairi_contact_enquiries
+       ADD COLUMN status ENUM('new', 'read', 'replied') NOT NULL DEFAULT 'new' AFTER message`
+    );
+  }
+}
+
 async function runMigrations() {
   const conn = await createConnection();
   try {
@@ -146,6 +165,7 @@ async function runMigrations() {
     }
 
     await ensureFeePlanColumns(conn);
+    await ensureEnquiryStatus(conn);
 
     console.log(
       executedCount === 0

@@ -47,7 +47,10 @@ function mysqlSsl() {
 const env = {
   port: Number(process.env.PORT) || 8080,
   nodeEnv: process.env.NODE_ENV || 'development',
-  allowedOrigins: (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:5174,http://localhost:5175')
+  allowedOrigins: (
+    process.env.ALLOWED_ORIGINS ||
+    'http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5175,https://www.aairi.africa,https://aairi.africa,https://admin.aairi.africa,https://aairiadmin.netlify.app'
+  )
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
@@ -62,6 +65,13 @@ const env = {
     sslOptions: mysqlSsl(),
   },
   mongoUri: process.env.MONGODB_URI || '',
+  mail: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT) || 587,
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.MAIL_FROM || '',
+  },
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET || '',
   cookieDomain: process.env.COOKIE_DOMAIN || '',
   accessTokenTtl: process.env.JWT_ACCESS_TTL || '15m',

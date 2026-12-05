@@ -33,6 +33,13 @@ router.patch(
   operationsController.updateApplicationStatus
 );
 router.get('/enquiries', authenticate, authorize('enquiries.read'), operationsController.listEnquiries);
+router.get('/enquiries/:id', authenticate, authorize('enquiries.read'), operationsController.getEnquiry);
+router.post(
+  '/enquiries/:id/reply',
+  authenticate,
+  authorize('enquiries.read'),
+  operationsController.replyEnquiry
+);
 router.get('/investors', authenticate, authorize('investors.read'), operationsController.listInvestors);
 router.get('/sponsorships', authenticate, authorize('sponsorships.read'), operationsController.listSponsorships);
 

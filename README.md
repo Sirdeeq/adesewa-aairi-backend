@@ -43,7 +43,7 @@ Shared Express REST API for **Adesewa Concept Ltd (ACL)** (`aclwebsite`) and **A
    DB_NAME=acl_aairi_db
    DB_CONNECTION_LIMIT=10
    DB_SSL=false
-   ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174,https://www.aairi.africa,https://aairi.africa
+   ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174,http://localhost:5175,https://www.aairi.africa,https://aairi.africa,https://admin.aairi.africa,https://aairiadmin.netlify.app
    ```
 
 4. **Run SQL migrations:**
